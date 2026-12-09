@@ -143,6 +143,8 @@ body {
   border:3px solid var(--accent); box-shadow:0 2px 7px rgba(0,0,0,.4); cursor:pointer;
 }
 .slider:disabled { opacity:.28; cursor:not-allowed; }
+.qval--w { min-width:72px; }
+.item__ctrl + .item__ctrl { margin-top:8px; padding-top:0; border-top:0; }
 .qval  { font-family:'JetBrains Mono',monospace; font-size:11.5px; font-weight:600; color:var(--accent-light); min-width:33px; text-align:right; }
 .qlocked { font-size:10px; color:var(--txt3); font-style:italic; white-space:nowrap; }
 .btn-dl {
@@ -187,7 +189,7 @@ body {
 <div class="hdr">
   <div class="hdr__badge"><span class="dot"></span> Conversor WebP</div>
   <h1>Converta suas imagens<br>para WebP</h1>
-  <p>Processamento um por vez · saída mínima 200 KB</p>
+  <p>Processamento um por vez · ajuste por pixels e por KB</p>
 </div>
 <div class="drop" id="drop">
   <div class="drop__icon">🖼️</div>
@@ -239,7 +241,7 @@ function enqueue(fileList) {
       id: nextId++, file: f, origSize: f.size,
       thumbUrl: null,
       webpBlob: null, webpUrl: null, webpSize: null,
-      quality: 100, minQuality: 1,
+      quality: 100, natW: 0, natH: 0, width: 0,
       status: 'queued'
     };
     items.push(item);
@@ -273,13 +275,13 @@ async function processOne(item) {
     const dataUrl = await readFile(item.file);
     const canvas = await toCanvas(dataUrl);
     item.thumbUrl = makeThumbnail(canvas);
+    item.natW = canvas.width; item.natH = canvas.height;
+    item.width = canvas.width;
     const blob100  = await encodeWebP(canvas, 100);
     item.webpBlob  = blob100;
     item.webpSize  = blob100.size;
     item.webpUrl   = URL.createObjectURL(blob100);
     item.quality   = 100;
-    const TARGET = 100 * 1024;
-    item.minQuality = (item.webpSize <= TARGET) ? 100 : await bsearchMin(canvas, TARGET);
     freeCanvas(canvas);
     item.status = 'done';
   } catch (e) {
@@ -325,49 +327,66 @@ function patchUI(item) {
   img.alt = '';
   ph.replaceWith(img);
   writeSizes(item);
-  const locked = item.minQuality >= 100;
   const ctrl   = document.createElement('div');
-  ctrl.className = 'item__ctrl';
+  ctrl.className = 'item__ctrls';
   ctrl.innerHTML =
-    `<label>Qualidade</label>
-     <input type="range" class="slider" min="${item.minQuality}" max="100" value="100"
-            id="sl-${item.id}" ${locked ? 'disabled' : ''}>
-     <span class="qval" id="qv-${item.id}">100%</span>
-     ${locked ? '<span class="qlocked">já <= 200 KB</span>' : ''}
-     <a href="${item.webpUrl}"
-        download="${item.file.name.replace(/\.[^.]+$/, '.webp')}"
-        class="btn-dl" id="dl-${item.id}">
-       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-            stroke-linecap="round" stroke-linejoin="round">
-         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-         <polyline points="7 10 12 15 17 10"/>
-         <line x1="12" y1="15" x2="12" y2="3"/></svg>
-       Baixar
-     </a>`;
-  if (!locked) {
-    let timer = null;
-    ctrl.querySelector('.slider').addEventListener('input', e => {
-      const v      = Math.max(+e.target.value, item.minQuality);
-      e.target.value = v;
-      item.quality   = v;
-      document.getElementById('qv-' + item.id).textContent = v + '%';
-      clearTimeout(timer);
-      timer = setTimeout(() => reencode(item), 300);
-    });
-  }
+    `<div class="item__ctrl">
+       <label>Pixels</label>
+       <input type="range" class="slider" min="1" max="${item.natW}" value="${item.natW}" id="sp-${item.id}">
+       <span class="qval qval--w" id="pv-${item.id}">${item.natW}×${item.natH}</span>
+     </div>
+     <div class="item__ctrl">
+       <label>KB</label>
+       <input type="range" class="slider" min="1" max="100" value="100" id="sl-${item.id}">
+       <span class="qval qval--w" id="qv-${item.id}">${fmt(item.webpSize)}</span>
+       <a href="${item.webpUrl}"
+          download="${item.file.name.replace(/\.[^.]+$/, '.webp')}"
+          class="btn-dl" id="dl-${item.id}">
+         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+              stroke-linecap="round" stroke-linejoin="round">
+           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+           <polyline points="7 10 12 15 17 10"/>
+           <line x1="12" y1="15" x2="12" y2="3"/></svg>
+         Baixar
+       </a>
+     </div>`;
+  let timer = null;
+  ctrl.querySelector('#sp-' + item.id).addEventListener('input', e => {
+    item.width = +e.target.value;
+    const h = Math.max(1, Math.round(item.natH * item.width / item.natW));
+    document.getElementById('pv-' + item.id).textContent = item.width + '×' + h;
+    clearTimeout(timer);
+    timer = setTimeout(() => reencode(item), 300);
+  });
+  ctrl.querySelector('#sl-' + item.id).addEventListener('input', e => {
+    item.quality = +e.target.value;
+    clearTimeout(timer);
+    timer = setTimeout(() => reencode(item), 300);
+  });
   el.appendChild(ctrl);
 }
 async function reencode(item) {
   try {
     const dataUrl = await readFile(item.file);
     const canvas  = await toCanvas(dataUrl);
-    const blob    = await encodeWebP(canvas, item.quality);
+    let out = canvas;
+    if (item.width && item.width < canvas.width) {
+      out = document.createElement('canvas');
+      out.width  = item.width;
+      out.height = Math.max(1, Math.round(canvas.height * item.width / canvas.width));
+      const cx = out.getContext('2d');
+      cx.imageSmoothingQuality = 'high';
+      cx.drawImage(canvas, 0, 0, out.width, out.height);
+    }
+    const blob    = await encodeWebP(out, item.quality);
+    if (out !== canvas) freeCanvas(out);
     freeCanvas(canvas);
     if (item.webpUrl) URL.revokeObjectURL(item.webpUrl);
     item.webpBlob = blob;
     item.webpSize = blob.size;
     item.webpUrl  = URL.createObjectURL(blob);
     writeSizes(item);
+    document.getElementById('qv-' + item.id).textContent = fmt(item.webpSize);
     document.getElementById('dl-' + item.id).href = item.webpUrl;
     updAllBar();
   } catch (e) { console.error(e); }
