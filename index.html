@@ -66,6 +66,21 @@ body {
   color:var(--txt3); font-family:'JetBrains Mono',monospace;
 }
 .file-input { display:none; }
+.url { margin-top:12px; display:flex; gap:8px; }
+.url input {
+  flex:1; min-width:0; background:var(--card); border:1px solid var(--border);
+  border-radius:10px; padding:10px 14px; color:var(--txt); font-size:13px;
+  font-family:'JetBrains Mono',monospace; outline:none; transition:border-color .2s;
+}
+.url input:focus { border-color:var(--accent); }
+.url button {
+  background:rgba(249,115,22,.1); border:1px solid rgba(249,115,22,.3);
+  color:var(--accent-light); border-radius:10px; padding:0 18px; font-size:12.5px;
+  font-weight:500; font-family:'Sora',sans-serif; cursor:pointer; white-space:nowrap;
+}
+.url button:hover { background:rgba(249,115,22,.18); }
+.url button:disabled { opacity:.5; cursor:wait; }
+.url-msg { margin-top:6px; font-size:12px; color:#f87171; min-height:0; }
 .proc { margin-top:18px; }
 .proc__head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; }
 .proc__head span { font-size:12px; color:var(--txt2); }
@@ -202,6 +217,11 @@ body {
   </div>
   <input type="file" class="file-input" id="fileInput" multiple accept="image/*">
 </div>
+<form class="url" id="urlForm">
+  <input type="url" id="urlInput" placeholder="ou cole o link de uma imagem (https://...)" required>
+  <button type="submit" id="urlBtn">Puxar por link</button>
+</form>
+<div class="url-msg" id="urlMsg"></div>
 <div class="proc" id="proc" style="display:none">
   <div class="proc__head">
     <span>Processando...</span>
@@ -233,6 +253,27 @@ $drop.addEventListener('dragover',  e => { e.preventDefault(); $drop.classList.a
 $drop.addEventListener('dragleave', e => { e.preventDefault(); $drop.classList.remove('drop--over'); });
 $drop.addEventListener('drop',      e => { e.preventDefault(); $drop.classList.remove('drop--over'); enqueue(e.dataTransfer.files); });
 $input.addEventListener('change',   e => { enqueue(e.target.files); e.target.value = ''; });
+document.getElementById('urlForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const inp = document.getElementById('urlInput'), btn = document.getElementById('urlBtn'), msg = document.getElementById('urlMsg');
+  const url = inp.value.trim();
+  msg.textContent = '';
+  btn.disabled = true; btn.textContent = 'Baixando...';
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob();
+    if (!blob.type.startsWith('image/')) throw new Error('O link não é uma imagem');
+    let name = 'imagem';
+    try { name = decodeURIComponent(new URL(url).pathname.split('/').pop()) || name; } catch (_) {}
+    if (!/\.[a-z0-9]+$/i.test(name)) name += '.' + (blob.type.split('/')[1] || 'img').replace('svg+xml', 'svg');
+    enqueue([new File([blob], name, { type: blob.type })]);
+    inp.value = '';
+  } catch (err) {
+    msg.textContent = 'Não foi possível puxar a imagem (' + err.message + '). O site de origem pode bloquear o acesso (CORS); nesse caso baixe a imagem e arraste para cá.';
+  }
+  btn.disabled = false; btn.textContent = 'Puxar por link';
+});
 function enqueue(fileList) {
   const files = [...fileList].filter(f => f.type.startsWith('image/'));
   if (!files.length) return;
